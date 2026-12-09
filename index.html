@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noel Ağacı</title>
+<style>
+:root{--bg1:#0e1a33;--bg2:#1b2c55;--ink:#f1f5ff;--card:#1c2b4d;--muted:#a9b8d8;--line:#34476f;--accent:#d63a4a}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:linear-gradient(var(--bg1),var(--bg2));background-attachment:fixed}
+.snow{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.snow span{position:absolute;top:-10px;width:6px;height:6px;border-radius:50%;background:#fff;opacity:.8;animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(110vh)}}
+.wrap{position:relative;max-width:460px;margin:0 auto;padding:16px}
+h1{text-align:center;margin:8px 0 2px;font-size:1.6rem}
+.sub{text-align:center;color:var(--muted);font-size:.95rem;margin:6px 0 10px}
+.pill{display:block;width:max-content;max-width:100%;margin:6px auto;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-size:.9rem;text-align:center}
+.tree{position:relative;width:100%;max-width:400px;margin:8px auto;aspect-ratio:100/115}
+.tree svg{position:absolute;inset:0;width:100%;height:100%}
+.orn{position:absolute;transform:translate(-50%,-50%);width:10%;aspect-ratio:1;border-radius:50%;border:0;background:rgba(255,255,255,.92);display:flex;align-items:center;justify-content:center;font-size:clamp(14px,5.5vw,24px);padding:0;box-shadow:0 2px 6px rgba(0,0,0,.35);cursor:pointer}
+.orn .lock{position:absolute;right:-4px;bottom:-4px;font-size:10px}
+.btn{display:block;width:100%;border:0;border-radius:14px;padding:14px;font-size:1.05rem;font-weight:700;background:var(--accent);color:#fff;cursor:pointer;margin:10px 0}
+.btn:disabled{opacity:.5}
+.btn.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:5}
+.sheet-bg.open{display:flex}
+.sheet{background:var(--card);width:100%;max-width:460px;border-radius:20px 20px 0 0;padding:18px;max-height:90vh;overflow:auto}
+.gifts{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:8px 0}
+.gifts button{font-size:1.6rem;padding:8px 0;border-radius:12px;border:2px solid var(--line);background:transparent;cursor:pointer}
+.gifts button.sel{border-color:var(--accent);background:rgba(214,58,74,.2)}
+input,textarea{width:100%;border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit;background:transparent;color:inherit;margin:4px 0 8px}
+.row{display:flex;gap:8px}.row .btn{margin:6px 0}
+.note{white-space:pre-wrap;word-break:break-word;background:rgba(127,127,127,.18);border-radius:12px;padding:12px;margin:8px 0}
+.big{font-size:2.4rem;text-align:center}
+.err{color:#ff8a95;font-size:.9rem;min-height:1.2em;text-align:center}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#fff;color:#111;padding:10px 16px;border-radius:12px;z-index:9;font-size:.95rem}
+</style>
+</head>
+<body>
+<div class="snow" id="snow"></div>
+<div class="wrap" id="app"><p class="sub">Yükleniyor…</p></div>
+<div class="sheet-bg" id="bg"><div class="sheet" id="sheet"></div></div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getFirestore,collection,doc,getDoc,query,where,orderBy,onSnapshot,addDoc,writeBatch} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig={apiKey:"AIzaSyCYSt6Sz929k3yq8TRTtkTPBfiINYd4rfc",authDomain:"noelagaci-c8850.firebaseapp.com",projectId:"noelagaci-c8850",storageBucket:"noelagaci-c8850.firebasestorage.app",messagingSenderId:"877570582344",appId:"1:877570582344:web:a9850b9a9980056186357d"};
+const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
+
+const GIFTS=["🎁","⛄","🔮","🧦","🍬","🦌","🎅","⭐","🔔","❄️"];
+const UNLOCK=Date.UTC(2026,11,31,21,0,0); // 1 Ocak 2027, 00:00 (Türkiye)
+const ROWS=[[40,2],[52,3],[64,4],[76,5],[88,6]];
+const SL=[];for(const [y,n] of ROWS){const hw=Math.min(40,(y-14)*.52);for(let j=0;j<n;j++)SL.push([50+((j+.5)/n-.5)*2*hw*.88,y]);}
+const ERR={"auth/invalid-credential":"E-posta ya da şifre yanlış.","auth/wrong-password":"Şifre yanlış.","auth/user-not-found":"Bu e-posta kayıtlı değil.","auth/email-already-in-use":"Bu e-posta zaten kayıtlı, giriş yapmayı dene.","auth/weak-password":"Şifre en az 6 karakter olmalı.","auth/invalid-email":"E-posta geçersiz.","auth/popup-closed-by-user":"Giriş penceresi kapandı.","auth/unauthorized-domain":"Bu site adresi Firebase’de yetkili değil (Authentication → Ayarlar → Yetkili alanlar)."};
+
+const $=id=>document.getElementById(id),app=$("app");
+const h=(t,a={},...k)=>{const e=document.createElement(t);for(const[x,v]of Object.entries(a)){if(x==="class")e.className=v;else if(x.startsWith("on"))e.addEventListener(x.slice(2),v);else if(x==="text")e.textContent=v;else e.setAttribute(x,v);}k.flat().forEach(c=>e.append(c));return e;};
+const mount=(...k)=>app.replaceChildren(...k.flat());
+const toast=m=>{const e=h("div",{class:"toast",text:m});document.body.append(e);setTimeout(()=>e.remove(),2600);};
+const closeSheet=()=>$("bg").classList.remove("open");
+const showSheet=(...k)=>{$("sheet").replaceChildren(...k.flat());$("bg").classList.add("open");};
+$("bg").addEventListener("click",e=>{if(e.target===$("bg"))closeSheet();});
+for(let i=0;i<22;i++){const s=document.createElement("span");s.style.left=Math.random()*100+"%";s.style.animationDuration=6+Math.random()*7+"s";s.style.animationDelay=-Math.random()*10+"s";$("snow").append(s);}
+
+let user=null,token=0;const subs=[];
+
+function showLogin(){
+  const err=h("div",{class:"err"}),em=h("input",{type:"email",placeholder:"E-posta",autocomplete:"email"}),pw=h("input",{type:"password",placeholder:"Şifre (en az 6 karakter)",autocomplete:"current-password"});
+  const run=async f=>{err.textContent="";try{await f();}catch(e){err.textContent=ERR[e.code]||"Bir sorun oluştu, tekrar dene.";}};
+  mount(h("h1",{text:"🎄 Noel Ağacı"}),h("p",{class:"sub",text:"Kendi ağacını kur, linkini paylaş. Arkadaşların hediye asıp not bıraksın, notlar yılbaşı gecesi açılsın."}),
+    h("button",{class:"btn",text:"Google ile giriş",onclick:()=>run(()=>signInWithPopup(auth,new GoogleAuthProvider()))}),
+    h("p",{class:"sub",text:"ya da e-posta ile"}),em,pw,err,
+    h("div",{class:"row"},h("button",{class:"btn sec",text:"Giriş yap",onclick:()=>run(()=>signInWithEmailAndPassword(auth,em.value.trim(),pw.value))}),h("button",{class:"btn sec",text:"Kayıt ol",onclick:()=>run(()=>createUserWithEmailAndPassword(auth,em.value.trim(),pw.value))})));
+}
+
+function showHome(){
+  const list=h("div"),name=h("input",{type:"text",maxlength:"40",placeholder:"Ağacının adı (ör. Fatih’in Ağacı)"}),create=h("button",{class:"btn",text:"🎄 Ağaç oluştur"});
+  create.onclick=async()=>{const n=name.value.trim();if(!n)return toast("Önce bir ad yaz.");create.disabled=true;try{const r=await addDoc(collection(db,"trees"),{name:n,ownerId:user.uid,ts:Date.now()});location.hash=r.id;}catch(e){toast("Oluşturulamadı.");create.disabled=false;}};
+  subs.push(onSnapshot(query(collection(db,"trees"),where("ownerId","==",user.uid)),s=>{
+    const rows=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.ts-b.ts);
+    list.replaceChildren(...rows.map(t=>h("button",{class:"btn sec",text:"🎄 "+t.name,onclick:()=>{location.hash=t.id;}})));
+    if(!rows.length)list.append(h("p",{class:"sub",text:"Henüz ağacın yok. Aşağıdan bir tane kur!"}));
+  },()=>{}));
+  mount(h("h1",{text:"🎄 Ağaçlarım"}),h("p",{class:"sub",text:user.email||"Giriş yapıldı"}),list,name,create,h("button",{class:"btn sec",text:"Çıkış yap",onclick:()=>signOut(auth)}));
+}
+
+async function showTree(id){
+  const tk=token;mount(h("p",{class:"sub",text:"Ağaç yükleniyor…"}));
+  let t;try{const s=await getDoc(doc(db,"trees",id));if(!s.exists())throw 0;t=s.data();}catch(e){if(tk!==token)return;mount(h("p",{class:"sub",text:"Ağaç bulunamadı."}),h("button",{class:"btn sec",text:"Ana sayfa",onclick:()=>{location.hash="";}}));return;}
+  if(tk!==token)return;
+  const isOwner=t.ownerId===user.uid,open=Date.now()>=UNLOCK;
+  let gifts=[],own={},ownM={};
+  const orns=h("div"),info=h("span",{class:"pill"});
+  const msg=gid=>own[gid]||ownM[gid];
+  const render=()=>{
+    orns.replaceChildren();
+    gifts.forEach((g,i)=>{
+      const layer=Math.floor(i/SL.length),[x0,y0]=SL[i%SL.length];
+      const b=h("button",{class:"orn","aria-label":"Hediye",text:GIFTS.includes(g.gift)?g.gift:"🎁"});
+      b.style.left=x0+layer*3+"%";b.style.top=(y0-layer*3)/115*100+"%";
+      if(!msg(g.id))b.append(h("span",{class:"lock",text:"🔒"}));
+      b.addEventListener("click",()=>openGift(g));orns.append(b);
+    });
+    const days=Math.ceil((UNLOCK-Date.now())/864e5);
+    info.textContent=gifts.length+" hediye • "+(days>0?days+" gün sonra açılır":"notlar açıldı 🎉");
+  };
+  const canDel=g=>g.authorId===user.uid||isOwner;
+  function openGift(g){
+    const m=msg(g.id),kids=[h("div",{class:"big",text:GIFTS.includes(g.gift)?g.gift:"🎁"})];
+    if(m)kids.push(h("p",{text:"Kimden: "+(m.from||"Biri")+(g.authorId===user.uid?" (sen)":"")}),h("div",{class:"note",text:m.text||""}));
+    else kids.push(h("p",{text:"🔒 Bu hediyenin notu yılbaşı gecesi 00:00’da açılacak."}));
+    const row=h("div",{class:"row"},h("button",{class:"btn sec",text:"Kapat",onclick:closeSheet}));
+    if(canDel(g)){let armed=false;const del=h("button",{class:"btn sec",text:"Sil"});
+      del.onclick=async()=>{if(!armed){armed=true;del.textContent="Emin misin? Tekrar dokun";return;}
+        try{const b=writeBatch(db);b.delete(doc(db,"trees",id,"gifts",g.id));b.delete(doc(db,"trees",id,"messages",g.id));await b.commit();closeSheet();}catch(e){del.textContent="Silinemedi";}};
+      row.append(del);}
+    showSheet(kids,row);
+  }
+  function addForm(){
+    let sel=GIFTS[0],saved="";try{saved=localStorage.getItem("tree_name")||"";}catch(e){}
+    const grid=h("div",{class:"gifts"});
+    GIFTS.forEach(g=>{const b=h("button",{text:g,class:g===sel?"sel":""});b.onclick=()=>{sel=g;[...grid.children].forEach(c=>c.classList.toggle("sel",c===b));};grid.append(b);});
+    const from=h("input",{type:"text",maxlength:"40",placeholder:"Adın"});from.value=saved;
+    const text=h("textarea",{rows:"4",maxlength:"280",placeholder:"Notunu yaz… (yılbaşı gecesi açılır)"});
+    const err=h("div",{class:"err"}),send=h("button",{class:"btn",text:"Ağaca as 🎄"});
+    send.onclick=async()=>{
+      const tx=text.value.trim();if(!tx){err.textContent="Önce bir not yaz.";return;}
+      send.disabled=true;err.textContent="";try{localStorage.setItem("tree_name",from.value.trim());}catch(e){}
+      try{const gref=doc(collection(db,"trees",id,"gifts")),now=Date.now(),b=writeBatch(db);
+        b.set(gref,{gift:sel,authorId:user.uid,ownerId:t.ownerId,ts:now});
+        b.set(doc(db,"trees",id,"messages",gref.id),{text:tx,from:from.value.trim(),authorId:user.uid,ownerId:t.ownerId,ts:now});
+        await b.commit();closeSheet();}
+      catch(e){err.textContent="Gönderilemedi, tekrar dene.";send.disabled=false;}
+    };
+    showSheet(h("h3",{text:"Hediye seç"}),grid,from,text,err,h("div",{class:"row"},h("button",{class:"btn sec",text:"Vazgeç",onclick:closeSheet}),send));
+  }
+  const share=async()=>{const url=location.href;try{if(navigator.share)await navigator.share({title:t.name,url});else{await navigator.clipboard.writeText(url);toast("Link kopyalandı!");}}catch(e){}};
+  const kids=[h("button",{class:"btn sec",text:"‹ Ana sayfa",onclick:()=>{location.hash="";}}),h("h1",{text:"🎄 "+t.name}),h("p",{class:"sub",text:isOwner?"Bu senin ağacın. Linki paylaş, arkadaşların hediye assın.":"Bu ağaca hediye asıp not bırak."}),info,
+    h("div",{class:"tree"},h("div",{}),orns),h("button",{class:"btn",text:"🎁 Hediye as",onclick:addForm})];
+  if(isOwner)kids.push(h("button",{class:"btn sec",text:"🔗 Linki paylaş",onclick:share}));
+  mount(kids);
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 100 115");svg.setAttribute("aria-hidden","true");
+  svg.innerHTML='<rect x="44" y="92" width="12" height="12" fill="#7a4a2b"/><polygon points="50,44 10,92 90,92" fill="#1f7a46"/><polygon points="50,28 20,66 80,66" fill="#25874d"/><polygon points="50,14 28,44 72,44" fill="#2b9a57"/><polygon points="50,3 52.5,9 59,9 53.8,12.8 55.8,19 50,15.2 44.2,19 46.2,12.8 41,9 47.5,9" fill="#f5b72e"/>';
+  app.querySelector(".tree").firstChild.replaceWith(svg);
+  render();
+  subs.push(onSnapshot(query(collection(db,"trees",id,"gifts"),orderBy("ts","asc")),s=>{gifts=s.docs.map(d=>({id:d.id,...d.data()}));render();},()=>{}));
+  subs.push(onSnapshot(query(collection(db,"trees",id,"messages"),where("authorId","==",user.uid)),s=>{own={};s.docs.forEach(d=>{own[d.id]=d.data();});render();},()=>{}));
+  if(isOwner&&open)subs.push(onSnapshot(query(collection(db,"trees",id,"messages"),where("ownerId","==",user.uid)),s=>{ownM={};s.docs.forEach(d=>{ownM[d.id]=d.data();});render();},()=>{}));
+}
+
+function route(){
+  token++;subs.splice(0).forEach(f=>f());closeSheet();
+  if(!user)return showLogin();
+  const id=location.hash.slice(1);
+  if(id)showTree(id);else showHome();
+}
+window.addEventListener("hashchange",route);
+onAuthStateChanged(auth,u=>{user=u;route();});
+</script>
+</body>
+</html>
